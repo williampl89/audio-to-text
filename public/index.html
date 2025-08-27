@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grabadora y Traductor para HubSpot</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7fafc;
+        }
+        .container {
+            max-width: 600px;
+            margin: 2rem auto;
+            padding: 2rem;
+            background-color: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            text-align: center;
+        }
+        .message-box {
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border-radius: 8px;
+            font-weight: 500;
+        }
+        .message-box.info {
+            background-color: #e2e8f0;
+            color: #2d3748;
+        }
+        .message-box.success {
+            background-color: #d1fae5;
+            color: #065f46;
+        }
+        .message-box.error {
+            background-color: #fee2e2;
+            color: #991b1b;
+        }
+        .disabled-btn {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .hidden-container {
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+
+<div class="container">
+    <h1 class="text-xl font-bold text-gray-800 mb-4">Graba tu consulta y envíala para su procesamiento.</h1>
+
+
+    <div id="message-container" class="message-box info">
+        <p>Haz clic en "Iniciar Grabación" para comenzar.</p>
+    </div>
+
+    <div class="space-x-4 mb-6">
+        <button id="start-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-full transition-colors duration-200">
+            Iniciar Grabación
+        </button>
+        <button id="stop-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-full transition-colors duration-200" disabled>
+            Detener Grabación
+        </button>
+    </div>
+
+    <audio id="audio-player" class="w-full mb-4 rounded-lg" controls></audio>
+    
+ 
+    <div class="mt-4">
+        <button id="translate-and-send-btn" class="bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-4 rounded-full transition-colors duration-200 mt-2" disabled>
+            Procesar
+        </button>
+    </div>
+
+    <!-- Div para mostrar el texto traducido -->
+    <div id="translated-text-container" class="mt-4 p-4 bg-gray-50 border-l-4 border-gray-200 text-left hidden-container">
+        <p class="font-bold text-gray-800">Texto Traducido:</p>
+        <p id="translated-text" class="text-gray-700 mt-1 italic"></p>
+    </div>
+
+    <!-- Div para mostrar la respuesta del webhook -->
+    <div id="webhook-response-container" class="mt-4 p-4 bg-gray-50 border-l-4 border-gray-200 text-left hidden-container">
+        <p class="font-bold text-gray-800">Respuesta del Webhook:</p>
+        <pre id="webhook-response" class="bg-white p-2 mt-1 rounded text-sm overflow-x-auto text-gray-700"></pre>
+    </div>
+
+    <script>
+        // Variables for recording
+        let mediaRecorder;
+        let audioChunks = [];
+        let recordedBlob;
+
+        // DOM elements
+        const startBtn = document.getElementById('start-btn');
+        const stopBtn = document.getElementById('stop-btn');
+        const audioPlayer = document.getElementById('audio-player');
+        const messageContainer = document.getElementById('message-container');
+        const translateAndSendBtn = document.getElementById('translate-and-send-btn');
+        const translatedTextElem = document.getElementById('translated-text');
+        const webhookResponseElem = document.getElementById('webhook-response');
+        const translatedTextContainer = document.getElementById('translated-text-container');
+        const webhookResponseContainer = document.getElementById('webhook-response-container');
+
+        // Functions to manage UI state
+        const updateButtonState = (isRecording) => {
+            startBtn.disabled = isRecording;
+            stopBtn.disabled = !isRecording;
+            translateAndSendBtn.disabled = isRecording || !recordedBlob;
+
+            if (isRecording) {
+                startBtn.classList.add('disabled-btn');
+                stopBtn.classList.remove('disabled-btn');
+            } else {
+                startBtn.classList.remove('disabled-btn');
+                stopBtn.classList.add('disabled-btn');
+            }
+            if (recordedBlob) {
+                translateAndSendBtn.classList.remove('disabled-btn');
+            } else {
+                translateAndSendBtn.classList.add('disabled-btn');
+            }
+        };
+        
+        // Function to show/hide the display containers
+        const updateDisplay = () => {
+            translatedTextContainer.classList.toggle('hidden-container', !translatedTextElem.textContent);
+            webhookResponseContainer.classList.toggle('hidden-container', !webhookResponseElem.textContent);
+        };
+
+        const showMessage = (text, type = 'info') => {
+            messageContainer.textContent = text;
+            messageContainer.className = `message-box ${type}`;
+        };
+        
+        // Start recording
+        startBtn.onclick = async () => {
+            try {
+                audioPlayer.src = '';
+                translatedTextElem.textContent = '';
+                webhookResponseElem.textContent = '';
+                updateDisplay(); 
+                recordedBlob = null;
+                updateButtonState(true);
+                
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = event => {
+                    audioChunks.push(event.data);
+                };
+
+                mediaRecorder.onstop = () => {
+                    recordedBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    const audioUrl = URL.createObjectURL(recordedBlob);
+                    audioPlayer.src = audioUrl;
+                    
+                    stream.getTracks().forEach(track => track.stop());
+
+                    updateButtonState(false);
+                    showMessage("Grabación finalizada. Escúchala, envíala o tradúcela.");
+                };
+
+                mediaRecorder.start();
+                showMessage("Grabando...");
+            } catch (error) {
+                console.error("Error al acceder al micrófono:", error);
+                showMessage("Error: No se pudo acceder al micrófono.", 'error');
+                updateButtonState(false);
+            }
+        };
+
+        // Stop recording
+        stopBtn.onclick = () => {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+            }
+            updateButtonState(false);
+        };
+
+
+        // Translate and send to webhook via Node.js server
+        translateAndSendBtn.onclick = async () => {
+            if (!recordedBlob) {
+                showMessage("No hay audio para traducir.", 'error');
+                return;
+            }
+            
+            translatedTextElem.textContent = '';
+            webhookResponseElem.textContent = '';
+            updateDisplay();
+
+            showMessage("Enviando audio al servidor para su transcripción...", 'info');
+            translateAndSendBtn.disabled = true;
+            translateAndSendBtn.classList.add('disabled-btn');
+
+            const formData = new FormData();
+            formData.append('audio', recordedBlob, 'audio.webm');
+            
+            // Pointing to your server's endpoint for transcription and webhook
+            try {
+                const response = await fetch('/api/transcribe-and-send', {
+                    method: 'POST',
+                    body: formData,
+                });
+
+                if (response.ok) {
+                    const result = await response.json();
+                    
+                    const translatedText = result.transcription;
+                    const webhookResult = result.webhook_response;
+                    
+                    translatedTextElem.textContent = translatedText;
+                    webhookResponseElem.textContent = JSON.stringify(webhookResult, null, 2);
+                    
+                    updateDisplay();
+                    showMessage("Proceso de traducción y envío a webhook completado con éxito.", 'success');
+                } else {
+                    const error = await response.text();
+                    showMessage(`Error del servidor: ${response.status} - ${error}`, 'error');
+                }
+            } catch (error) {
+                console.error("Error en la solicitud:", error);
+                showMessage('Ocurrió un error en la solicitud.', 'error');
+            } finally {
+                translateAndSendBtn.disabled = false;
+                translateAndSendBtn.classList.remove('disabled-btn');
+            }
+        };
+        
+        // Hide containers on page load
+        updateDisplay();
+    </script>
+</div>
+
+</body>
+</html>
